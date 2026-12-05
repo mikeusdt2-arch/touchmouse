@@ -45,8 +45,9 @@ public class MouseService extends AccessibilityService
     private LinearLayout pad;
     private WindowManager.LayoutParams padLp;
     private boolean padOn;
-    private TextView btnDrag, btnPrecise;
+    private TextView btnDrag, btnPrecise, btnClose;
     private boolean precise;
+    private boolean closeArmed;
 
     // collapsed bubble
     private TextView bubble;
@@ -409,19 +410,23 @@ public class MouseService extends AccessibilityService
         pad.setBackground(bg);
         pad.setPadding(dp(4), dp(4), dp(4), dp(4));
 
-        // top bar: move handle, settings, collapse
+        // top bar: move handle, settings, collapse, close
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
-        TextView handle = label("≡ ลากเพื่อย้าย", 13);
+        TextView handle = label("≡ ย้าย", 13);
         TextView bSettings = label("⚙", 16);
         TextView bCollapse = label("—", 16);
+        btnClose = label("✕", 14);
         top.addView(handle, new LinearLayout.LayoutParams(0, dp(34), 1f));
-        LinearLayout.LayoutParams lpSet = new LinearLayout.LayoutParams(dp(38), dp(34));
-        lpSet.leftMargin = dp(4);
+        LinearLayout.LayoutParams lpSet = new LinearLayout.LayoutParams(dp(34), dp(34));
+        lpSet.leftMargin = dp(3);
         top.addView(bSettings, lpSet);
-        LinearLayout.LayoutParams lpCol = new LinearLayout.LayoutParams(dp(38), dp(34));
-        lpCol.leftMargin = dp(4);
+        LinearLayout.LayoutParams lpCol = new LinearLayout.LayoutParams(dp(34), dp(34));
+        lpCol.leftMargin = dp(3);
         top.addView(bCollapse, lpCol);
+        LinearLayout.LayoutParams lpClose = new LinearLayout.LayoutParams(dp(34), dp(34));
+        lpClose.leftMargin = dp(3);
+        top.addView(btnClose, lpClose);
         pad.addView(top, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -512,6 +517,26 @@ public class MouseService extends AccessibilityService
             refreshButtons();
         });
         bCollapse.setOnClickListener(v -> setCollapsed(true));
+        btnClose.setOnClickListener(v -> {
+            if (!closeArmed) {
+                // first tap: ask for confirmation, second tap within 3s turns the service off
+                closeArmed = true;
+                btnClose.setText("ปิด?");
+                btnClose.setTextSize(11);
+                tint(btnClose, 0xFFC62828);
+                btnClose.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        closeArmed = false;
+                        btnClose.setText("✕");
+                        btnClose.setTextSize(14);
+                        tint(btnClose, 0xFF34343F);
+                    }
+                }, 3000);
+            } else {
+                closeArmed = false;
+                disableSelf();
+            }
+        });
         bSettings.setOnClickListener(v -> {
             try {
                 Intent i = new Intent(this, MainActivity.class);
@@ -629,17 +654,17 @@ public class MouseService extends AccessibilityService
 
     private void buildBubble() {
         bubble = new TextView(this);
-        bubble.setText("เมาส์");
+        bubble.setText("");
         bubble.setTextColor(Color.WHITE);
         bubble.setTextSize(12);
         bubble.setGravity(Gravity.CENTER);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(0xFF2E7BD6);
-        g.setStroke(dp(2), 0xFFFFFFFF);
+        g.setStroke(dp(1), 0xFFFFFFFF);
         bubble.setBackground(g);
 
-        int s = dp(56);
+        int s = dp(28);
         bubbleLp = overlayParams(s, s, true);
         bubbleLp.x = sp.getInt(Prefs.BUBBLE_X, screenW - s - dp(8));
         bubbleLp.y = sp.getInt(Prefs.BUBBLE_Y, screenH / 2);
@@ -750,4 +775,4 @@ public class MouseService extends AccessibilityService
                 .putInt(Prefs.BUBBLE_Y, bubbleLp.y)
                 .apply();
     }
-          }
+        }
