@@ -21,13 +21,12 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 public class MouseService extends AccessibilityService
         implements SharedPreferences.OnSharedPreferenceChangeListener {
-
-    private static final float PRECISE_FACTOR = 0.35f;
 
     private WindowManager wm;
     private SharedPreferences sp;
@@ -45,8 +44,10 @@ public class MouseService extends AccessibilityService
     private LinearLayout pad;
     private WindowManager.LayoutParams padLp;
     private boolean padOn;
-    private TextView btnDrag, btnPrecise, btnClose;
-    private boolean precise;
+    private TextView btnDrag, btnSwitch, btnClose;
+    private View touchPage;
+    private LinearLayout menuPage;
+    private boolean menuShown;
     private boolean closeArmed;
 
     // collapsed bubble
@@ -72,8 +73,9 @@ public class MouseService extends AccessibilityService
         readScreen();
         cx = screenW / 2f;
         cy = screenH / 2f;
-        precise = false;
         dragLock = false;
+        menuShown = false;
+        closeArmed = false;
         buildCursor();
         buildPad();
         buildBubble();
@@ -245,8 +247,7 @@ public class MouseService extends AccessibilityService
     }
 
     private void moveCursor(float dx, float dy) {
-        float f = Prefs.speedFactor(sp.getInt(Prefs.SENS, Prefs.DEF_SENS))
-                * (precise ? PRECISE_FACTOR : 1f);
+        float f = Prefs.speedFactor(sp.getInt(Prefs.SENS, Prefs.DEF_SENS));
         cx = clamp(cx + dx * f, 0, screenW - 1);
         cy = clamp(cy + dy * f, 0, screenH - 1);
         updateCursorPos();
@@ -366,6 +367,15 @@ public class MouseService extends AccessibilityService
 
     // ------------------------------------------------------------------ pad
 
+    // Smallest window: touch area 100 x 80 dp plus the bars around it.
+    private int minPadW() {
+        return dp(106);
+    }
+
+    private int minPadH() {
+        return dp(144);
+    }
+
     private void defaultPadGeometry(WindowManager.LayoutParams lp) {
         lp.width = Math.min(dp(240), screenW - dp(16));
         lp.height = Math.min(dp(200), screenH - dp(16));
@@ -374,8 +384,8 @@ public class MouseService extends AccessibilityService
     }
 
     private void clampPad() {
-        padLp.width = clampI(padLp.width, dp(150), screenW);
-        padLp.height = clampI(padLp.height, dp(120), screenH);
+        padLp.width = clampI(padLp.width, minPadW(), screenW);
+        padLp.height = clampI(padLp.height, minPadH(), screenH);
         padLp.x = clampI(padLp.x, 0, screenW - padLp.width);
         padLp.y = clampI(padLp.y, 0, screenH - padLp.height);
     }
@@ -387,6 +397,14 @@ public class MouseService extends AccessibilityService
                 .putInt(Prefs.PAD_W, padLp.width)
                 .putInt(Prefs.PAD_H, padLp.height)
                 .apply();
+    }
+
+    private LinearLayout.LayoutParams menuRow() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        lp.topMargin = dp(2);
+        lp.bottomMargin = dp(2);
+        return lp;
     }
 
     private void buildPad() {
@@ -408,47 +426,60 @@ public class MouseService extends AccessibilityService
         bg.setCornerRadius(dp(14));
         bg.setStroke(dp(1), 0xFF55555F);
         pad.setBackground(bg);
-        pad.setPadding(dp(4), dp(4), dp(4), dp(4));
+        pad.setPadding(dp(3), dp(3), dp(3), dp(3));
 
-        // top bar: move handle, settings, collapse, close
+        // top bar: move handle, collapse, page switch
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
-        TextView handle = label("≡ ย้าย", 13);
-        TextView bSettings = label("⚙", 16);
-        TextView bCollapse = label("—", 16);
-        btnClose = label("✕", 14);
-        top.addView(handle, new LinearLayout.LayoutParams(0, dp(34), 1f));
-        LinearLayout.LayoutParams lpSet = new LinearLayout.LayoutParams(dp(34), dp(34));
-        lpSet.leftMargin = dp(3);
-        top.addView(bSettings, lpSet);
-        LinearLayout.LayoutParams lpCol = new LinearLayout.LayoutParams(dp(34), dp(34));
+        TextView handle = label("ย้าย", 12);
+        TextView bCollapse = label("—", 14);
+        btnSwitch = label("⇄", 14);
+        top.addView(handle, new LinearLayout.LayoutParams(0, dp(28), 1f));
+        LinearLayout.LayoutParams lpCol = new LinearLayout.LayoutParams(dp(28), dp(28));
         lpCol.leftMargin = dp(3);
         top.addView(bCollapse, lpCol);
-        LinearLayout.LayoutParams lpClose = new LinearLayout.LayoutParams(dp(34), dp(34));
-        lpClose.leftMargin = dp(3);
-        top.addView(btnClose, lpClose);
+        LinearLayout.LayoutParams lpSw = new LinearLayout.LayoutParams(dp(28), dp(28));
+        lpSw.leftMargin = dp(3);
+        top.addView(btnSwitch, lpSw);
         pad.addView(top, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // touch area
-        TouchArea area = new TouchArea(this);
-        LinearLayout.LayoutParams lpArea = new LinearLayout.LayoutParams(
+        // body: touch page and menu page share the same space
+        FrameLayout body = new FrameLayout(this);
+        LinearLayout.LayoutParams lpBody = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        lpArea.topMargin = dp(4);
-        lpArea.bottomMargin = dp(4);
-        pad.addView(area, lpArea);
+        lpBody.topMargin = dp(2);
+        lpBody.bottomMargin = dp(2);
+        pad.addView(body, lpBody);
 
-        // bottom bar: click, hold-drag, precise, resize grip
+        touchPage = new TouchArea(this);
+        body.addView(touchPage, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        menuPage = new LinearLayout(this);
+        menuPage.setOrientation(LinearLayout.VERTICAL);
+        menuPage.setVisibility(View.GONE);
+        GradientDrawable mbg = new GradientDrawable();
+        mbg.setColor(0xFF2B2B33);
+        mbg.setCornerRadius(dp(10));
+        menuPage.setBackground(mbg);
+        menuPage.setPadding(dp(3), dp(1), dp(3), dp(1));
+        btnDrag = label("ลาก", 12);
+        TextView bSettings = label("⚙ ตั้งค่า", 12);
+        btnClose = label("✕ ปิดแอพ", 12);
+        menuPage.addView(btnDrag, menuRow());
+        menuPage.addView(bSettings, menuRow());
+        menuPage.addView(btnClose, menuRow());
+        body.addView(menuPage, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // bottom strip: resize grip sits outside the touch area
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.HORIZONTAL);
-        TextView bClick = label("คลิก", 14);
-        btnDrag = label("ลาก", 14);
-        btnPrecise = label("แม่น", 14);
-        TextView grip = label("◢", 16);
-        bottom.addView(bClick, weighted());
-        bottom.addView(btnDrag, weighted());
-        bottom.addView(btnPrecise, weighted());
-        bottom.addView(grip, new LinearLayout.LayoutParams(dp(40), dp(44)));
+        View spacer = new View(this);
+        bottom.addView(spacer, new LinearLayout.LayoutParams(0, dp(26), 1f));
+        TextView grip = label("◢", 14);
+        bottom.addView(grip, new LinearLayout.LayoutParams(dp(40), dp(26)));
         pad.addView(bottom, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -480,7 +511,7 @@ public class MouseService extends AccessibilityService
             }
         });
 
-        // resize
+        // resize (width and height are independent, from the minimum up to full screen)
         grip.setOnTouchListener(new View.OnTouchListener() {
             float sx, sy;
             int ow, oh;
@@ -496,9 +527,9 @@ public class MouseService extends AccessibilityService
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         padLp.width = clampI(ow + Math.round(e.getRawX() - sx),
-                                dp(150), screenW - padLp.x);
+                                minPadW(), screenW - padLp.x);
                         padLp.height = clampI(oh + Math.round(e.getRawY() - sy),
-                                dp(120), screenH - padLp.y);
+                                minPadH(), screenH - padLp.y);
                         if (padOn) wm.updateViewLayout(pad, padLp);
                         return true;
                     case MotionEvent.ACTION_UP:
@@ -510,33 +541,9 @@ public class MouseService extends AccessibilityService
             }
         });
 
-        bClick.setOnClickListener(v -> tapAt(cx, cy));
-        btnDrag.setOnClickListener(v -> toggleDrag());
-        btnPrecise.setOnClickListener(v -> {
-            precise = !precise;
-            refreshButtons();
-        });
+        btnSwitch.setOnClickListener(v -> setMenuShown(!menuShown));
         bCollapse.setOnClickListener(v -> setCollapsed(true));
-        btnClose.setOnClickListener(v -> {
-            if (!closeArmed) {
-                // first tap: ask for confirmation, second tap within 3s turns the service off
-                closeArmed = true;
-                btnClose.setText("ปิด?");
-                btnClose.setTextSize(11);
-                tint(btnClose, 0xFFC62828);
-                btnClose.postDelayed(new Runnable() {
-                    @Override public void run() {
-                        closeArmed = false;
-                        btnClose.setText("✕");
-                        btnClose.setTextSize(14);
-                        tint(btnClose, 0xFF34343F);
-                    }
-                }, 3000);
-            } else {
-                closeArmed = false;
-                disableSelf();
-            }
-        });
+        btnDrag.setOnClickListener(v -> toggleDrag());
         bSettings.setOnClickListener(v -> {
             try {
                 Intent i = new Intent(this, MainActivity.class);
@@ -545,18 +552,40 @@ public class MouseService extends AccessibilityService
             } catch (Exception ignored) {
             }
         });
+        btnClose.setOnClickListener(v -> {
+            if (!closeArmed) {
+                // first tap asks for confirmation; a second tap within 3 s turns the service off
+                closeArmed = true;
+                btnClose.setText("แตะซ้ำเพื่อปิด");
+                tint(btnClose, 0xFFC62828);
+                btnClose.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        closeArmed = false;
+                        btnClose.setText("✕ ปิดแอพ");
+                        tint(btnClose, 0xFF34343F);
+                    }
+                }, 3000);
+            } else {
+                closeArmed = false;
+                disableSelf();
+            }
+        });
     }
 
-    private LinearLayout.LayoutParams weighted() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        lp.rightMargin = dp(4);
-        return lp;
+    private void setMenuShown(boolean show) {
+        menuShown = show;
+        touchPage.setVisibility(show ? View.GONE : View.VISIBLE);
+        menuPage.setVisibility(show ? View.VISIBLE : View.GONE);
+        refreshButtons();
     }
 
     private void refreshButtons() {
         if (btnDrag == null) return;
+        btnDrag.setText(dragLock ? "ปล่อย" : "ลาก");
         tint(btnDrag, dragLock ? 0xFF2E9E4F : 0xFF34343F);
-        tint(btnPrecise, precise ? 0xFF2E7BD6 : 0xFF34343F);
+        // switch turns green while a drag is being held, so it is visible on the touch page
+        tint(btnSwitch, dragLock ? 0xFF2E9E4F : 0xFF34343F);
         cursor.setHolding(dragLock);
     }
 
@@ -604,8 +633,10 @@ public class MouseService extends AccessibilityService
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            canvas.drawText("ลากนิ้วเพื่อเลื่อน · แตะเพื่อคลิก",
-                    getWidth() / 2f, getHeight() / 2f, hint);
+            if (getWidth() > dp(200)) {
+                canvas.drawText("ลากนิ้วเพื่อเลื่อน · แตะเพื่อคลิก",
+                        getWidth() / 2f, getHeight() / 2f, hint);
+            }
         }
 
         @Override
